@@ -8,7 +8,6 @@ Spring Boot 3 / Java 21 app. Pipeline (GitHub Actions): **build + test -> publis
 2. **Artifactory** (e.g. JFrog free cloud): create a *Maven* repo (local) and a *Docker* repo (local). Create an access token / API key.
 3. **OpenShift** (e.g. Red Hat Developer Sandbox): note your namespace and the API server URL; copy a login token (`oc login` command from the web console -> "Copy login command").
 4. In GitHub: **Settings -> Secrets and variables -> Actions**, add:
-
 | Secret | Example |
 |---|---|
 | `ARTIFACTORY_URL` | `https://myname.jfrog.io` |
