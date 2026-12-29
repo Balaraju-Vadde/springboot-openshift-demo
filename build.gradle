@@ -1,0 +1,51 @@
+plugins {
+    id 'java'
+    id 'maven-publish'
+    id 'org.springframework.boot' version '3.5.3'
+    id 'io.spring.dependency-management' version '1.1.7'
+}
+
+group = 'com.example'
+// CI sets BUILD_NUMBER, so every pipeline run publishes a unique, immutable version.
+version = '1.0.' + (System.getenv('BUILD_NUMBER') ?: '0-SNAPSHOT')
+
+java {
+    sourceCompatibility = '21'
+    targetCompatibility = '21'
+}
+
+repositories {
+    mavenCentral()
+}
+
+dependencies {
+    implementation 'org.springframework.boot:spring-boot-starter-web'
+    implementation 'org.springframework.boot:spring-boot-starter-actuator'
+    testImplementation 'org.springframework.boot:spring-boot-starter-test'
+}
+
+tasks.named('test') {
+    useJUnitPlatform()
+}
+
+bootJar {
+    archiveFileName = "${project.name}-${project.version}.jar"
+}
+
+publishing {
+    publications {
+        mavenJava(MavenPublication) {
+            artifact bootJar
+        }
+    }
+    repositories {
+        maven {
+            // e.g. https://<yourname>.jfrog.io/artifactory/<maven-repo>
+            url = System.getenv('ARTIFACTORY_MAVEN_URL') ?: 'https://invalid.example/not-configured'
+            credentials {
+                username = System.getenv('ARTIFACTORY_USER')
+                password = System.getenv('ARTIFACTORY_TOKEN')
+            }
+        }
+    }
+}

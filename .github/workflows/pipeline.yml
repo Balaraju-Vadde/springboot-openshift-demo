@@ -1,0 +1,88 @@
+name: build-publish-deploy
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+env:
+  APP_NAME: springboot-openshift-demo
+  BUILD_NUMBER: ${{ github.run_number }}
+
+jobs:
+  build-and-publish:
+    runs-on: ubuntu-latest
+    outputs:
+      version: ${{ steps.ver.outputs.version }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+
+      - uses: gradle/actions/setup-gradle@v4
+
+      - name: Build and test
+        run: ./gradlew clean build
+
+      - name: Publish jar to Artifactory (Maven repo)
+        env:
+          ARTIFACTORY_MAVEN_URL: ${{ secrets.ARTIFACTORY_URL }}/artifactory/${{ secrets.ARTIFACTORY_MAVEN_REPO }}
+          ARTIFACTORY_USER: ${{ secrets.ARTIFACTORY_USER }}
+          ARTIFACTORY_TOKEN: ${{ secrets.ARTIFACTORY_TOKEN }}
+        run: ./gradlew publish
+
+      - id: ver
+        run: echo "version=1.0.${BUILD_NUMBER}" >> "$GITHUB_OUTPUT"
+
+  deploy:
+    needs: build-and-publish
+    runs-on: ubuntu-latest
+    env:
+      VERSION: ${{ needs.build-and-publish.outputs.version }}
+      ART_URL: ${{ secrets.ARTIFACTORY_URL }}
+      REGISTRY: ${{ secrets.ARTIFACTORY_DOCKER_REGISTRY }}   # host only, e.g. myname.jfrog.io
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Retrieve jar from Artifactory
+        run: |
+          curl -fsSL -u "${{ secrets.ARTIFACTORY_USER }}:${{ secrets.ARTIFACTORY_TOKEN }}" \
+            -o app.jar \
+            "${ART_URL}/artifactory/${{ secrets.ARTIFACTORY_MAVEN_REPO }}/com/example/${APP_NAME}/${VERSION}/${APP_NAME}-${VERSION}.jar"
+          ls -l app.jar
+
+      - name: Build and push container image to Artifactory (Docker repo)
+        run: |
+          IMAGE="${REGISTRY}/${{ secrets.ARTIFACTORY_DOCKER_REPO }}/${APP_NAME}:${VERSION}"
+          echo "IMAGE=${IMAGE}" >> "$GITHUB_ENV"
+          echo "${{ secrets.ARTIFACTORY_TOKEN }}" | docker login "${REGISTRY}" -u "${{ secrets.ARTIFACTORY_USER }}" --password-stdin
+          docker build -t "${IMAGE}" .
+          docker push "${IMAGE}"
+
+      - name: Install oc
+        uses: redhat-actions/openshift-tools-installer@v1
+        with:
+          oc: latest
+
+      - name: Log in to OpenShift
+        run: |
+          oc login --token="${{ secrets.OPENSHIFT_TOKEN }}" --server="${{ secrets.OPENSHIFT_SERVER }}"
+          oc project "${{ secrets.OPENSHIFT_NAMESPACE }}"
+
+      - name: Create/refresh image pull secret
+        run: |
+          oc create secret docker-registry artifactory-pull-secret \
+            --docker-server="${REGISTRY}" \
+            --docker-username="${{ secrets.ARTIFACTORY_USER }}" \
+            --docker-password="${{ secrets.ARTIFACTORY_TOKEN }}" \
+            --dry-run=client -o yaml | oc apply -f -
+
+      - name: Deploy
+        run: |
+          envsubst < openshift/deployment.yaml | oc apply -f -
+          oc apply -f openshift/service-route.yaml
+          oc rollout status deployment/${APP_NAME} --timeout=180s
+          echo "App URL: https://$(oc get route ${APP_NAME} -o jsonpath='{.spec.host}')/hello"
